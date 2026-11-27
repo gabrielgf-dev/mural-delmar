@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#103675">
+  <meta name="description" content="Mutirões, educação ambiental e iniciativas comunitárias no mural do Projeto Delmar.">
+  <title>Saí Para Ver Delmar</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="top wrap">
+    <a class="brand" href="/" aria-label="Projeto Delmar — início">
+      <span id="brand-wordmark">delmar<small>Projeto</small></span>
+      <img id="brand-logo" alt="" hidden>
+    </a>
+    <a class="outline" id="back-to-wall" href="/" hidden>Ver mural</a>
+  </header>
+  <main id="public-mural">
+    <section class="hero wrap">
+      <div class="hero-copy">
+        <h1 class="hero-title"><span>Saí Para Ver</span> <span>Delmar</span></h1>
+        <p class="intro">Mutirões, educação ambiental e iniciativas que aproximam a comunidade do mar.</p>
+        <a class="explore" href="#mural">Explorar o mural</a>
+      </div>
+      <div class="hero-photo" aria-hidden="true"></div>
+      <button id="cover-playback" class="hero-playback" type="button" hidden>Reproduzir capa</button>
+    </section>
+    <section class="wall wrap" id="mural" aria-labelledby="wall-title">
+      <div class="wall-head"><h2 id="wall-title">Ações e projetos</h2><div class="filters" aria-label="Filtrar ações">
+        <button type="button" aria-pressed="true">Todos</button><button type="button" aria-pressed="false">Mutirões</button><button type="button" aria-pressed="false">Educação ambiental</button><button type="button" aria-pressed="false">Comunidade</button>
+      </div></div>
+      <p id="status" role="status" class="status"></p>
+      <div id="stories" class="grid"></div>
+    </section>
+  </main>
+  <section class="wrap admin" id="admin" aria-labelledby="admin-title" hidden>
+    <h1 id="admin-title">Painel do Delmar</h1>
+    <form id="login-form">
+      <label>Senha do painel<input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="explore" type="submit">Entrar</button>
+    </form>
+    <div id="admin-content" hidden>
+      <div class="admin-controls">
+        <button class="explore" id="publish" type="button">Nova ação</button>
+        <button class="outline" id="logout" type="button">Sair</button>
+      </div>
+      <ul id="admin-stories"></ul>
+      <section class="media-library" aria-labelledby="media-title">
+        <h2 id="media-title">Biblioteca de mídia</h2>
+        <form id="media-form">
+          <label>Fotos ou vídeos
+            <input name="files" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" aria-describedby="photo-minimum" multiple required>
+            <small id="photo-minimum">Fotos com pelo menos 480 × 480 pixels.</small>
+          </label>
+          <button class="outline" type="submit">Enviar arquivos</button>
+          <progress id="media-progress" max="1" value="0" hidden></progress>
+        </form>
+        <p id="media-status" role="status"></p>
+        <ul id="media-list"></ul>
+        <form id="cover-form">
+          <label>Capa do mural (foto ou MP4) <select name="mediaId"></select></label>
+          <button class="outline" type="submit">Salvar capa</button>
+          <p id="cover-status" role="status"></p>
+        </form>
+      </section>
+    </div>
+    <p id="admin-status" role="status"></p>
+  </section>
+  <footer class="wrap" id="public-footer"><span>Projeto Delmar</span><a href="#mural">Voltar ao mural</a></footer>
+  <dialog id="detail" aria-labelledby="detail-title">
+    <form method="dialog" class="close-form"><button aria-label="Fechar relato" class="close">×</button></form>
+    <div id="detail-image" class="detail-image"></div>
+    <div class="dialog-body"><p class="eyebrow" id="detail-category"></p><h2 id="detail-title"></h2><p class="story-text" id="detail-story"></p></div>
+  </dialog>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form method="dialog" class="close-form"><button aria-label="Fechar formulário" class="close">×</button></form>
+    <form id="editor-form" class="dialog-body">
+      <h2 id="editor-title">Publicar ação</h2>
+      <label>Título<input name="title" maxlength="100" required></label>
+      <label>Categoria<select name="category"><option>Mutirões</option><option>Educação ambiental</option><option>Comunidade</option></select></label>
+      <label>Foto ou vídeo da biblioteca (opcional)<select name="image"></select></label>
+      <label>Relato<textarea name="story" maxlength="3000" rows="4" required></textarea></label>
+      <button class="explore" type="submit">Salvar ação</button><p id="editor-status" role="status"></p>
+    </form>
+  </dialog>
+</body>
+</html>
