@@ -14,6 +14,22 @@ const formats = {
 export const mediaPath = /^\/media\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/;
 const minimumPhotoSide = 480;
 
+export async function streamMediaResponse(source, response) {
+  let clientClosedFirst = false;
+  function onClose() {
+    clientClosedFirst = !response.writableFinished && !source.errored &&
+      (!source.closed || source.readableEnded);
+  }
+  response.once('close', onClose);
+  try {
+    await pipeline(source, response);
+  } catch (error) {
+    if (!clientClosedFirst || error.code !== 'ERR_STREAM_PREMATURE_CLOSE') throw error;
+  } finally {
+    response.removeListener('close', onClose);
+  }
+}
+
 async function jpegDimensions(handle) {
   const segment = Buffer.alloc(9);
   let offset = 2;
@@ -58,19 +74,12 @@ function photoDimensions(type, header, handle) {
   }
 }
 
-export async function createMediaLibrary(db, directory) {
-  await mkdir(directory, { recursive: true });
-  db.exec(`CREATE TABLE IF NOT EXISTS media (
-    id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL, size INTEGER NOT NULL
-  )`);
-  const find = db.prepare('SELECT * FROM media WHERE id = ?');
-  const list = db.prepare('SELECT * FROM media ORDER BY rowid DESC');
-  const add = db.prepare('INSERT INTO media (id, name, type, size) VALUES (?, ?, ?, ?)');
-  const published = db.prepare('SELECT 1 FROM stories WHERE image = ? LIMIT 1');
-  const fileFor = (id) => new URL(id, directory);
-
-  async function upload(req) {
+export function createMediaUpload(directory, save, maxBytes = Infinity) {
+  return async function upload(req) {
     const type = req.headers['content-type'];
+    if (Number(req.headers['content-length']) > maxBytes) {
+      return { status: 413, error: 'O Supabase gratuito aceita arquivos de até 50 MB.' };
+    }
     let name;
     try { name = decodeURIComponent(req.headers['x-file-name'] ?? '').trim(); }
     catch { return { status: 400, error: 'Nome de arquivo inválido.' }; }
@@ -78,8 +87,8 @@ export async function createMediaLibrary(db, directory) {
       return { status: 415, error: 'Escolha uma foto JPEG, PNG ou WebP, ou um vídeo MP4 ou WebM.' };
     }
     const id = randomUUID();
-    const file = fileFor(id);
-    let saved = false;
+    const file = new URL(id, directory);
+    let keepLocalFile = false;
     try {
       // Stream browser uploads to disk without buffering the file in memory.
       await pipeline(req, createWriteStream(file, { flags: 'wx' }));
@@ -101,18 +110,34 @@ export async function createMediaLibrary(db, directory) {
         await handle.close();
       }
       const { size } = await stat(file);
-      // Only files with a complete database record are visible.
-      add.run(id, name, type, size);
-      saved = true;
-      return { status: 201, media: { id, name, type, size } };
+      if (size > maxBytes) return { status: 413, error: 'O Supabase gratuito aceita arquivos de até 50 MB.' };
+      const media = { id, name, type, size };
+      keepLocalFile = await save(media, file);
+      return { status: 201, media };
     } finally {
-      if (!saved) {
+      if (!keepLocalFile) {
         await unlink(file).catch((error) => {
           if (error.code !== 'ENOENT') console.error(error);
         });
       }
     }
-  }
+  };
+}
+
+export async function createMediaLibrary(db, directory) {
+  await mkdir(directory, { recursive: true });
+  db.exec(`CREATE TABLE IF NOT EXISTS media (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL, size INTEGER NOT NULL
+  )`);
+  const find = db.prepare('SELECT * FROM media WHERE id = ?');
+  const list = db.prepare('SELECT * FROM media ORDER BY rowid DESC');
+  const add = db.prepare('INSERT INTO media (id, name, type, size) VALUES (?, ?, ?, ?)');
+  const published = db.prepare('SELECT 1 FROM stories WHERE image = ? LIMIT 1');
+  const fileFor = (id) => new URL(id, directory);
+  const upload = createMediaUpload(directory, ({ id, name, type, size }) => {
+    add.run(id, name, type, size);
+    return true;
+  });
 
   async function serve(req, res, id, admin) {
     const item = find.get(id);
@@ -153,7 +178,7 @@ export async function createMediaLibrary(db, directory) {
       }
       res.writeHead(range ? 206 : 200, headers);
       if (req.method === 'HEAD') res.end();
-      else await pipeline(createReadStream(file, { fd: handle, autoClose: false, start, end }), res);
+      else await streamMediaResponse(createReadStream(file, { fd: handle, autoClose: false, start, end }), res);
       return true;
     } finally {
       await handle.close();

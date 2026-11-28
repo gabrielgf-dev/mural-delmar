@@ -90,8 +90,11 @@ async function loadPublicCover() {
   const response = await fetch('/api/capa');
   if (!response.ok) return;
   const { mediaId, mediaType } = await response.json();
-  if (!mediaId) return;
   const hero = document.querySelector('.hero-photo');
+  if (!mediaId) {
+    hero.classList.add('hero-photo-default');
+    return;
+  }
   const url = `/media/${encodeURIComponent(mediaId)}`;
   if (mediaType === 'video/mp4') {
     const video = document.createElement('video');
@@ -356,5 +359,5 @@ if (location.pathname === '/admin') {
 } else {
   render();
   refresh().catch((error) => { status.textContent = error.message; });
-  loadPublicCover().catch(() => {}); // The stylesheet supplies the default cover.
+  loadPublicCover().catch(() => {}); // Keep the background visible if the request fails.
 }

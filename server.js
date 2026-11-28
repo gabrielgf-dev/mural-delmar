@@ -4,6 +4,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { loadEnvFile } from 'node:process';
 import { createMediaLibrary, mediaPath } from './media.js';
+import { createSupabaseStore } from './supabase-store.js';
 
 try {
   loadEnvFile(new URL('./.env', import.meta.url));
@@ -12,27 +13,41 @@ try {
 }
 
 const data = new URL('./data/', import.meta.url);
-await mkdir(data, { recursive: true });
-const db = new DatabaseSync(new URL('mural.sqlite', data));
-db.exec(`CREATE TABLE IF NOT EXISTS stories (
-  id INTEGER PRIMARY KEY, title TEXT NOT NULL, category TEXT NOT NULL,
-  image TEXT NOT NULL, story TEXT NOT NULL,
-  published_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-)`);
+async function createLocalStore() {
+  await mkdir(data, { recursive: true });
+  const db = new DatabaseSync(new URL('mural.sqlite', data));
+  db.exec(`CREATE TABLE IF NOT EXISTS stories (
+    id INTEGER PRIMARY KEY, title TEXT NOT NULL, category TEXT NOT NULL,
+    image TEXT NOT NULL, story TEXT NOT NULL,
+    published_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`);
+  const media = await createMediaLibrary(db, new URL('media/', data));
+  db.exec(`CREATE TABLE IF NOT EXISTS mural_cover (
+    slot INTEGER PRIMARY KEY CHECK (slot = 1), media_id TEXT NOT NULL REFERENCES media(id)
+  )`);
+  return {
+    media,
+    getCover: db.prepare('SELECT media_id FROM mural_cover WHERE slot = 1'),
+    setCover: db.prepare(`INSERT INTO mural_cover (slot, media_id) VALUES (1, ?)
+      ON CONFLICT(slot) DO UPDATE SET media_id = excluded.media_id`),
+    clearCover: db.prepare('DELETE FROM mural_cover WHERE slot = 1'),
+    list: db.prepare(`SELECT stories.*, media.type AS mediaType FROM stories
+      LEFT JOIN media ON stories.image = '/media/' || media.id ORDER BY stories.id DESC`),
+    insert: db.prepare('INSERT INTO stories (title, category, image, story) VALUES (?, ?, ?, ?)'),
+    update: db.prepare('UPDATE stories SET title = ?, category = ?, image = ?, story = ? WHERE id = ?'),
+    remove: db.prepare('DELETE FROM stories WHERE id = ?'),
+  };
+}
 
-const media = await createMediaLibrary(db, new URL('media/', data));
-db.exec(`CREATE TABLE IF NOT EXISTS mural_cover (
-  slot INTEGER PRIMARY KEY CHECK (slot = 1), media_id TEXT NOT NULL REFERENCES media(id)
-)`);
-const getCover = db.prepare('SELECT media_id FROM mural_cover WHERE slot = 1');
-const setCover = db.prepare(`INSERT INTO mural_cover (slot, media_id) VALUES (1, ?)
-  ON CONFLICT(slot) DO UPDATE SET media_id = excluded.media_id`);
-const clearCover = db.prepare('DELETE FROM mural_cover WHERE slot = 1');
-const list = db.prepare(`SELECT stories.*, media.type AS mediaType FROM stories
-  LEFT JOIN media ON stories.image = '/media/' || media.id ORDER BY stories.id DESC`);
-const insert = db.prepare('INSERT INTO stories (title, category, image, story) VALUES (?, ?, ?, ?)');
-const update = db.prepare('UPDATE stories SET title = ?, category = ?, image = ?, story = ? WHERE id = ?');
-const remove = db.prepare('DELETE FROM stories WHERE id = ?');
+const { SUPABASE_URL: supabaseUrl, SUPABASE_SECRET_KEY: supabaseKey } = process.env;
+const onRender = process.env.RENDER === 'true';
+if (onRender && (!supabaseUrl || !supabaseKey)) {
+  throw new Error('Configure SUPABASE_URL e SUPABASE_SECRET_KEY no Render.');
+}
+const useSupabase = Boolean(supabaseUrl || supabaseKey);
+const { media, getCover, setCover, clearCover, list, insert, update, remove } = useSupabase
+  ? await createSupabaseStore(supabaseUrl, supabaseKey, new URL('upload-temp/', data))
+  : await createLocalStore();
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/admin', ['index.html', 'text/html']],
@@ -61,10 +76,10 @@ function json(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-function validImage(value) {
+async function validImage(value) {
   if (!value) return true;
   const id = mediaPath.exec(value)?.[1];
-  if (id) return Boolean(media.find.get(id));
+  if (id) return Boolean(await media.find.get(id));
   return URL.canParse(value) && new URL(value).protocol === 'https:';
 }
 
@@ -79,22 +94,22 @@ const server = createServer({ requestTimeout: 0 }, async (req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname;
   try {
     if (path === '/logo-delmar' && req.method === 'GET') return await serveLogo(res);
-    if (path === '/api/acoes' && req.method === 'GET') return json(res, 200, list.all());
+    if (path === '/api/acoes' && req.method === 'GET') return json(res, 200, await list.all());
     if (path === '/api/capa' && req.method === 'GET') {
-      const cover = getCover.get();
+      const cover = await getCover.get();
       return json(res, 200, {
         mediaId: cover?.media_id ?? null,
-        mediaType: cover ? media.find.get(cover.media_id)?.type ?? null : null,
+        mediaType: cover ? (await media.find.get(cover.media_id))?.type ?? null : null,
       });
     }
     const mediaId = mediaPath.exec(path)?.[1];
     if (mediaId && ['GET', 'HEAD'].includes(req.method)) {
-      if (await media.serve(req, res, mediaId, isAdmin(req) || getCover.get()?.media_id === mediaId)) return;
+      if (await media.serve(req, res, mediaId, isAdmin(req) || (await getCover.get())?.media_id === mediaId)) return;
       return json(res, 404, { error: 'Arquivo não encontrado.' });
     }
     if (path === '/api/admin/media' && ['GET', 'POST'].includes(req.method)) {
       if (!isAdmin(req)) return json(res, 401, { error: 'Entre no painel novamente.' });
-      if (req.method === 'GET') return json(res, 200, media.list.all());
+      if (req.method === 'GET') return json(res, 200, await media.list.all());
       const { status, media: item, error } = await media.upload(req);
       return json(res, status, item ?? { error });
     }
@@ -111,7 +126,7 @@ const server = createServer({ requestTimeout: 0 }, async (req, res) => {
       }
       if (isLogin) return json(res, 200, { ok: true });
       if (isDelete) {
-        const { changes } = remove.run(Number(storyId));
+        const { changes } = await remove.run(Number(storyId));
         return changes ? json(res, 200, { ok: true }) : json(res, 404, { error: 'Ação não encontrada.' });
       }
       const chunks = [];
@@ -126,14 +141,14 @@ const server = createServer({ requestTimeout: 0 }, async (req, res) => {
       catch { return json(res, 400, { error: 'Envie um JSON válido.' }); }
       if (isCoverUpdate) {
         if (body?.mediaId === null) {
-          clearCover.run();
+          await clearCover.run();
           return json(res, 200, { mediaId: null });
         }
-        const item = typeof body?.mediaId === 'string' ? media.find.get(body.mediaId) : undefined;
+        const item = typeof body?.mediaId === 'string' ? await media.find.get(body.mediaId) : undefined;
         if (!item || !(item.type.startsWith('image/') || item.type === 'video/mp4')) {
           return json(res, 400, { error: 'Escolha uma foto ou um vídeo MP4 da biblioteca.' });
         }
-        setCover.run(item.id);
+        await setCover.run(item.id);
         return json(res, 200, { mediaId: item.id });
       }
       const fields = ['title', 'category', 'image', 'story'];
@@ -141,14 +156,14 @@ const server = createServer({ requestTimeout: 0 }, async (req, res) => {
         return json(res, 400, { error: 'Preencha os campos da ação.' });
       }
       const [title, category, image, story] = fields.map((key) => body[key].trim());
-      if (!title || title.length > 100 || !categories.includes(category) || image.length > 2048 || !validImage(image) || !story || story.length > 3000) {
+      if (!title || title.length > 100 || !categories.includes(category) || image.length > 2048 || !story || story.length > 3000 || !(await validImage(image))) {
         return json(res, 400, { error: 'Confira o título, a categoria, o link HTTPS e o texto.' });
       }
       if (isUpdate) {
-        const { changes } = update.run(title, category, image, story, Number(storyId));
+        const { changes } = await update.run(title, category, image, story, Number(storyId));
         return changes ? json(res, 200, { id: Number(storyId) }) : json(res, 404, { error: 'Ação não encontrada.' });
       }
-      const { lastInsertRowid } = insert.run(title, category, image, story);
+      const { lastInsertRowid } = await insert.run(title, category, image, story);
       return json(res, 201, { id: lastInsertRowid });
     }
     if (req.method === 'GET' && assets.has(path)) {
@@ -166,4 +181,7 @@ const server = createServer({ requestTimeout: 0 }, async (req, res) => {
 });
 
 const port = Number(process.env.PORT ?? 3000);
-server.listen(port, '127.0.0.1', () => console.log(`Mural Delmar em http://127.0.0.1:${server.address().port}`));
+const host = onRender ? '0.0.0.0' : '127.0.0.1';
+server.listen(port, host, () => console.log(
+  `Mural Delmar em ${process.env.RENDER_EXTERNAL_URL ?? `http://127.0.0.1:${server.address().port}`} (${useSupabase ? 'Supabase' : 'SQLite local'})`,
+));
