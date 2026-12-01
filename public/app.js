@@ -188,6 +188,7 @@ function initAdmin() {
   });
 
   function sendFile(file) {
+    if (file.size > 4_000_000) throw new Error('Nesta hospedagem, o limite por arquivo é 4 MB.');
     const formats = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png',
       webp: 'image/webp', mp4: 'video/mp4', webm: 'video/webm' };
     const type = formats[file.name.split('.').pop().toLowerCase()];
