@@ -41,12 +41,13 @@ async function createLocalStore() {
 
 const { SUPABASE_URL: supabaseUrl, SUPABASE_SECRET_KEY: supabaseKey } = process.env;
 const onRender = process.env.RENDER === 'true';
-if (onRender && (!supabaseUrl || !supabaseKey)) {
+const onVercel = process.env.VERCEL === '1';
+if ((onRender || onVercel) && (!supabaseUrl || !supabaseKey)) {
   throw new Error('Configure SUPABASE_URL e SUPABASE_SECRET_KEY no Render.');
 }
 const useSupabase = Boolean(supabaseUrl || supabaseKey);
 const { media, getCover, setCover, clearCover, list, insert, update, remove } = useSupabase
-  ? await createSupabaseStore(supabaseUrl, supabaseKey, new URL('upload-temp/', data))
+  ? await createSupabaseStore(supabaseUrl, supabaseKey, onVercel ? new URL('file:///tmp/delmar-upload/') : new URL('upload-temp/', data))
   : await createLocalStore();
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
@@ -90,7 +91,7 @@ function isAdmin(req) {
   return expected.length === received.length && timingSafeEqual(expected, received);
 }
 
-const server = createServer({ requestTimeout: 0 }, async (req, res) => {
+export async function handler(req, res) {
   const path = new URL(req.url, 'http://localhost').pathname;
   try {
     if (path === '/logo-delmar' && req.method === 'GET') return await serveLogo(res);
@@ -110,6 +111,7 @@ const server = createServer({ requestTimeout: 0 }, async (req, res) => {
     if (path === '/api/admin/media' && ['GET', 'POST'].includes(req.method)) {
       if (!isAdmin(req)) return json(res, 401, { error: 'Entre no painel novamente.' });
       if (req.method === 'GET') return json(res, 200, await media.list.all());
+      if (onVercel && Number(req.headers['content-length']) > 4_000_000) return json(res, 413, { error: 'Nesta hospedagem, envie arquivos de até 4 MB.' });
       const { status, media: item, error } = await media.upload(req);
       return json(res, status, item ?? { error });
     }
@@ -178,10 +180,14 @@ const server = createServer({ requestTimeout: 0 }, async (req, res) => {
     if (!res.headersSent) return json(res, 500, { error: 'Não foi possível concluir a solicitação.' });
     res.end();
   }
-});
+}
 
+if (!onVercel) {
+const server = createServer({ requestTimeout: 0 }, handler);
 const port = Number(process.env.PORT ?? 3000);
 const host = onRender ? '0.0.0.0' : '127.0.0.1';
 server.listen(port, host, () => console.log(
   `Mural Delmar em ${process.env.RENDER_EXTERNAL_URL ?? `http://127.0.0.1:${server.address().port}`} (${useSupabase ? 'Supabase' : 'SQLite local'})`,
 ));
+
+}
