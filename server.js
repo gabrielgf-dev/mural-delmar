@@ -115,6 +115,22 @@ export async function handler(req, res) {
       const { status, media: item, error } = await media.upload(req);
       return json(res, status, item ?? { error });
     }
+    if (path === '/api/admin/media/direct' && req.method === 'POST') {
+      if (!isAdmin(req)) return json(res, 401, { error: 'Entre no painel novamente.' });
+      if (!media.prepareUpload) return json(res, 200, { direct: false });
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 8192) return json(res, 413, { error: 'Dados do arquivo muito grandes.' });
+        chunks.push(chunk);
+      }
+      let body;
+      try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+      catch { return json(res, 400, { error: 'Envie um JSON válido.' }); }
+      const result = body?.id ? await media.finishUpload(body) : await media.prepareUpload(body);
+      return json(res, result.status, result.media ?? { error: result.error });
+    }
     const storyId = /^\/api\/acoes\/([1-9]\d{0,14})$/.exec(path)?.[1];
     const isLogin = path === '/api/admin/login' && req.method === 'POST';
     const isCreate = path === '/api/acoes' && req.method === 'POST';
