@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { Readable } from 'node:stream';
@@ -68,12 +69,70 @@ export async function createSupabaseStore(url, key, temporaryDirectory) {
     return false;
   }, 50_000_000);
 
+  const allowedTypes = new Set(['image/jpeg','image/png','image/webp','video/mp4','video/webm']);
+  function validUpload(item) {
+    return item && typeof item.name === 'string' && item.name.trim() && item.name.length <= 255 &&
+      allowedTypes.has(item.type) && Number.isSafeInteger(item.size) && item.size > 0 && item.size <= 50_000_000;
+  }
+  function signedUrl(path, signed) {
+    const target = new URL(signed.startsWith('/storage/v1/') ? signed : '/storage/v1' + signed, url);
+    if (target.origin !== url || target.pathname !== '/storage/v1' + path || !target.searchParams.has('token')) {
+      throw new Error('URL assinada inválida.');
+    }
+    return target.toString();
+  }
+  async function prepareUpload(item) {
+    if (!validUpload(item)) return { status: 400, error: 'Arquivo inválido ou acima de 50 MB.' };
+    const id = randomUUID();
+    const path = `/object/upload/sign/${bucket}/${id}`;
+    const response = await request('/storage/v1' + path, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-upsert': 'false' }, body: '{}' });
+    if (!response.ok) throw new Error(`Supabase: HTTP ${response.status} ao autorizar envio.`);
+    const data = await response.json();
+    return { status: 200, media: { id, uploadUrl: signedUrl(path, data.url) } };
+  }
+  async function finishUpload(item) {
+    if (!validUpload(item) || !mediaPath.test('/media/' + item.id)) return { status: 400, error: 'Arquivo inválido.' };
+    const existing = await findMedia(item.id);
+    if (existing) return { status: 201, media: existing };
+    const remote = await request(`/storage/v1/object/authenticated/${bucket}/${item.id}`, { headers: { 'Accept-Encoding': 'identity' } });
+    if (!remote.ok || !remote.body) { await remote.body?.cancel(); return { status: 400, error: 'Arquivo ainda não encontrado.' }; }
+    const actualType = remote.headers.get('content-type')?.split(';')[0];
+    const size = Number(remote.headers.get('content-length'));
+    if (actualType !== item.type || (size && size !== item.size)) {
+      await remote.body.cancel();
+      return { status: 415, error: 'Tipo ou tamanho do arquivo não confere.' };
+    }
+    const stream = Readable.fromWeb(remote.body);
+    stream.headers = { 'content-type': actualType, 'content-length': String(size || item.size), 'x-file-name': encodeURIComponent(item.name) };
+    const validate = createMediaUpload(temporaryDirectory, async (checked) => {
+      if (checked.size !== item.size) throw new Error('Tamanho do arquivo não confere.');
+      await rows('media', {}, { method: 'POST', body: { ...checked, id: item.id } });
+      return false;
+    }, 50_000_000);
+    const result = await validate(stream);
+    if (result.media) result.media.id = item.id;
+    if (result.status !== 201) {
+      await request(`/storage/v1/object/${bucket}/${item.id}`, { method: 'DELETE' }).then(r => r.body?.cancel()).catch(() => {});
+    }
+    return result;
+  }
   async function serve(req, res, id, privileged) {
     const item = await findMedia(id);
     if (!item) return false;
     if (!privileged) {
       const published = await rows('stories', { image: `eq./media/${id}`, select: 'id', limit: 1 });
       if (!published.length) return false;
+    }
+    if (process.env.VERCEL === '1') {
+      const path = `/object/sign/${bucket}/${id}`;
+      const response = await request('/storage/v1' + path, { method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expiresIn: 3600 }) });
+      if (!response.ok) throw new Error(`Supabase: HTTP ${response.status} ao abrir mídia.`);
+      const data = await response.json();
+      res.writeHead(307, { Location: signedUrl(path, data.signedURL ?? data.signedUrl), 'Cache-Control': 'private, no-store' });
+      res.end();
+      return true;
     }
     const remote = await request(`/storage/v1/object/authenticated/${bucket}/${id}`, {
       method: req.method,
@@ -113,7 +172,7 @@ export async function createSupabaseStore(url, key, temporaryDirectory) {
   }
 
   return {
-    media: { find: { get: findMedia }, list: { all: () => allRows('media', { order: 'name.asc,id.asc' }) }, upload, serve },
+    media: { find: { get: findMedia }, list: { all: () => allRows('media', { order: 'name.asc,id.asc' }) }, upload, serve, prepareUpload, finishUpload },
     getCover: { get: getCover },
     setCover: { run: (id) => rows('mural_cover', { on_conflict: 'slot' }, {
       method: 'POST', body: { slot: 1, media_id: id }, prefer: 'resolution=merge-duplicates,return=minimal',
