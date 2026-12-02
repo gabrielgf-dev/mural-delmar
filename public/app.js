@@ -187,12 +187,31 @@ function initAdmin() {
     }
   });
 
-  function sendFile(file) {
-    if (file.size > 4_000_000) throw new Error('Nesta hospedagem, o limite por arquivo é 4 MB.');
+  async function sendFile(file) {
+    if (file.size > 50_000_000) throw new Error('O limite por arquivo é 50 MB.');
     const formats = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png',
       webp: 'image/webp', mp4: 'video/mp4', webm: 'video/webm' };
     const type = formats[file.name.split('.').pop().toLowerCase()];
     if (!type) throw new Error('Formato aceito: JPEG, PNG, WebP, MP4 ou WebM.');
+    const item = { name: file.name, type, size: file.size };
+    const authorization = await request('/api/admin/media/direct', 'POST', item);
+    if (authorization.direct !== false) {
+      await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('PUT', authorization.uploadUrl);
+        xhr.setRequestHeader('Content-Type', type);
+        xhr.upload.addEventListener('progress', (event) => {
+          if (event.lengthComputable && event.total) mediaProgress.value = event.loaded / event.total;
+        });
+        xhr.addEventListener('load', () => {
+          if (xhr.status >= 200 && xhr.status < 300) resolve();
+          else reject(new Error('O Supabase recusou o envio (HTTP ' + xhr.status + ').'));
+        });
+        xhr.addEventListener('error', () => reject(new Error('A conexão com o armazenamento foi interrompida.')));
+        xhr.send(file);
+      });
+      return request('/api/admin/media/direct', 'POST', { ...item, id: authorization.id });
+    }
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', '/api/admin/media');
