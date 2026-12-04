@@ -1,41 +1,48 @@
 # Mural Delmar
 
-Mural responsivo para apresentar ações do Projeto Delmar. A interface usa HTML, CSS e JavaScript. O backend usa Node.js e SQLite.
+Mural responsivo que reúne ações do Projeto Delmar, com um painel para gerenciar publicações, mídia e capa.
 
-## Rodar no Windows
+## Demonstração e status
 
-Com Node.js 22.13 ou superior, crie um arquivo chamado `.env` ao lado de `package.json` e defina nele a senha do painel:
+[Mural Saí Para Ver Delmar](https://mural-delmar-beta.vercel.app/) publicado na Vercel com Supabase.
 
-```dotenv
-DELMAR_ADMIN_PASSWORD="escolha-uma-senha-para-publicar"
-```
+## Funcionalidades
 
-Depois, abra o terminal na pasta do projeto e execute:
+- Listagem pública de ações por categoria.
+- Painel protegido para cadastrar, editar e excluir ações.
+- Biblioteca de mídia para reutilizar imagens e vídeos nas publicações.
+- Capa personalizada com imagem ou vídeo.
 
-```powershell
+## Tecnologias
+
+HTML, CSS, JavaScript e Node.js. Os dados podem ficar no SQLite local ou no PostgreSQL do Supabase, com mídia em Supabase Storage.
+
+## Como rodar
+
+Use Node.js 22.13 ou superior. Crie um arquivo `.env` ao lado de `package.json` com a variável `DELMAR_ADMIN_PASSWORD`. Uma senha definida no terminal tem prioridade sobre a do arquivo.
+
+```sh
 npm start
 ```
 
-Abra http://127.0.0.1:3000 para ver o mural. Acesse http://127.0.0.1:3000/admin e entre com a senha definida no arquivo `.env` para publicar, editar ou excluir ações. Se uma senha já estiver definida como variável do terminal, ela tem prioridade.
+Abra http://127.0.0.1:3000 para ver o mural e use `/admin` no ambiente local para abrir o painel.
 
-## Usar Supabase
+### Banco e mídia
 
-Configure `SUPABASE_URL` e `SUPABASE_SECRET_KEY` no `.env` do servidor. Com essas duas variáveis, o mural usa as tabelas da migração em `supabase/migrations/` e o bucket privado `delmar-media`. O terminal mostra `(Supabase)` ao iniciar. Sem as duas variáveis, deixe ambas fora do arquivo para usar o SQLite local.
+Sem `SUPABASE_URL` e `SUPABASE_SECRET_KEY`, o servidor usa SQLite. Os dados locais ficam em `data/mural.sqlite` e `data/media/`. Para fazer backup local, copie a pasta `data/` com o servidor desligado.
 
-No Supabase gratuito, cada envio pode ter até 50 MB. A senha do painel continua sendo configurada em `DELMAR_ADMIN_PASSWORD`.
+Para usar Supabase, configure as duas variáveis no ambiente do servidor. O projeto requer as tabelas de `supabase/migrations/` e o bucket privado `delmar-media`. A Vercel usa esse modo de armazenamento. Mantenha a senha e a chave secreta fora do Git.
 
-## Publicar no Render
+Os formatos aceitos são JPEG, PNG, WebP, MP4 e WebM. Na configuração documentada para Supabase, o limite é de 50 MB por envio. Para vídeos, MP4 com H.264 e áudio AAC é uma opção para reprodução no navegador.
 
-Crie um **Web Service** a partir da branch `main`, com runtime **Node** e tipo de instância **Free**. Use `node --check server.js` como comando de build e `npm start` para iniciar.
+### Identidade visual
 
-Em **Environment**, configure `SUPABASE_URL`, `SUPABASE_SECRET_KEY` e uma senha para `DELMAR_ADMIN_PASSWORD`. As variáveis `RENDER` e `PORT` são fornecidas pelo serviço.
+O mural e o painel compartilham o logotipo. Salve-o como `public/logo-delmar.png`, `public/logo-delmar.jpg` ou `public/logo-delmar.jpeg`.
 
-Na **Biblioteca de mídia**, selecione os arquivos e clique em **Enviar arquivos**. Depois, escolha uma foto ou vídeo ao criar ou editar uma ação. Um arquivo pode ser usado em várias ações. Os formatos aceitos são JPEG, PNG, WebP, MP4 e WebM. Para vídeos, MP4 com H.264 e áudio AAC é uma opção para reprodução no navegador.
+## Validação
 
-Os arquivos ficam em `data/media/` e os registros em `data/mural.sqlite`. A aplicação grava o envio aos poucos, sem limite próprio de tamanho. O espaço disponível e os limites do sistema de arquivos determinam o tamanho que cabe. Para preservar a biblioteca e as ações, faça backup da pasta `data/` com o servidor desligado.
+```sh
+node --check server.js
+```
 
-A versão inicial inclui um relato sobre o mutirão de outubro e dois exemplos sinalizados. As imagens de capa que acompanham o protótipo são ilustrativas. O servidor escuta apenas no computador local.
-
-## Logo do Delmar
-
-Salve a imagem em `public/logo-delmar.png`, `public/logo-delmar.jpg` ou `public/logo-delmar.jpeg` e atualize a página. O mural e o painel usam o mesmo cabeçalho.
+Com a aplicação em execução, confira a abertura do mural, a listagem de ações em `/api/acoes` e a configuração da capa em `/api/capa`.
